@@ -23,18 +23,17 @@ export default function Nav() {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    // the hero stays pinned while the footage scrubs (3.4 screens on desktop,
-    // 3 on mobile); the bar changes once it has been left
+    // the bar changes once the pinned hero has been left
     const f = () => {
-      setScrolled(
-        window.scrollY > innerHeight * (innerWidth >= 768 ? 3.45 : 3.05),
-      );
+      const bottom =
+        document.getElementById("hero")?.getBoundingClientRect().bottom ?? 0;
+      setScrolled(bottom <= innerHeight * 0.95);
       setDeep(window.scrollY > innerHeight * 0.2);
     };
     f();
     addEventListener("scroll", f, { passive: true });
     return () => removeEventListener("scroll", f);
-  }, []);
+  }, [pathname]);
 
   // close after navigating
   useEffect(() => setOpen(false), [pathname]);
@@ -99,34 +98,44 @@ export default function Nav() {
           />
         </Link>
 
-        <nav aria-label="Main" className="hidden items-center gap-5 text-[0.95rem] md:flex lg:gap-10">
+        <nav
+          aria-label="Main"
+          className="hidden items-center gap-5 text-[0.95rem] md:flex lg:gap-10"
+        >
           {links.map(([t, h]) => (
-            <Link key={h} href={h} aria-current={pathname === h ? "page" : undefined} className="line">{t}</Link>
+            <Link
+              key={h}
+              href={h}
+              aria-current={pathname === h ? "page" : undefined}
+              className="line"
+            >
+              {t}
+            </Link>
           ))}
         </nav>
 
         <div className="flex items-center gap-2">
-        <CartLink />
-        <button
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-          aria-controls="mobile-menu"
-          aria-label={open ? "Close menu" : "Open menu"}
-          className="relative grid size-11 place-items-center rounded-2xl border border-current/30 md:hidden"
-        >
-          {[0, 1].map((i) => (
-            <span
-              key={i}
-              className="absolute h-px w-5 bg-current transition-transform duration-500"
-              style={{
-                transitionTimingFunction: ease,
-                transform: open
-                  ? `rotate(${i ? -45 : 45}deg)`
-                  : `translateY(${i ? 3.5 : -3.5}px)`,
-              }}
-            />
-          ))}
-        </button>
+          <CartLink />
+          <button
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-controls="mobile-menu"
+            aria-label={open ? "Close menu" : "Open menu"}
+            className="relative grid size-11 place-items-center rounded-2xl border border-current/30 md:hidden"
+          >
+            {[0, 1].map((i) => (
+              <span
+                key={i}
+                className="absolute h-px w-5 bg-current transition-transform duration-500"
+                style={{
+                  transitionTimingFunction: ease,
+                  transform: open
+                    ? `rotate(${i ? -45 : 45}deg)`
+                    : `translateY(${i ? 3.5 : -3.5}px)`,
+                }}
+              />
+            ))}
+          </button>
         </div>
       </header>
 

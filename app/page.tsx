@@ -9,9 +9,8 @@ import Nav from "../components/Nav";
 import Hero from "../components/Hero";
 import Zebra from "../components/Zebra";
 import Split from "../components/Split";
+import RoomStage from "../components/RoomStage";
 import BlindsShowroom from "../components/BlindsShowroom";
-import AddToCart from "../components/AddToCart";
-import { products } from "../lib/products";
 
 // Photo on top, painted light underneath so it still looks finished without images
 const art = (n: string, a = "#e9c999", b = "#4b5a4c") => ({
@@ -71,23 +70,6 @@ export default function Home() {
             },
           },
         );
-
-        if (wide) {
-          const track = root.current!.querySelector<HTMLElement>(".track")!;
-          const dist = () => track.scrollWidth - innerWidth;
-          gsap.to(track, {
-            x: () => -dist(),
-            ease: "none",
-            scrollTrigger: {
-              trigger: ".rail",
-              start: "top top",
-              end: () => `+=${dist()}`,
-              pin: true,
-              scrub: true, // Lenis already smooths the scroll
-              invalidateOnRefresh: true,
-            },
-          });
-        }
 
         gsap
           .timeline({
@@ -224,50 +206,7 @@ export default function Home() {
       </section>
       <BlindsShowroom />
 
-      <section
-        className="rail snap-x snap-mandatory overflow-x-auto md:snap-none bg-forest text-ivory md:overflow-hidden"
-        id="shades"
-      >
-        <div className="track wrap flex w-max items-center gap-5 py-16 md:h-svh md:gap-10 md:py-0">
-          <Split
-            text="Find your kind of shade."
-            className="h2 w-[70vw] md:w-[30vw]"
-          />
-          {products.slice(0, 8).map((p, i) => (
-            <div key={p.slug} className={`w-[72vw] shrink-0 snap-center md:w-[28vw] ${i % 2 ? "md:mt-24" : "md:mb-24"}`}>
-            <Link
-              href={`/shop/${p.slug}`}
-              className={`group block`}
-            >
-              <div className="h-[46svh] md:h-[55svh] overflow-hidden rounded-t-full">
-                <div className="zoom h-full" style={art(p.image)} />
-              </div>
-              <h3 className="mt-5 font-display text-4xl">{p.name}</h3>
-              <p className="text-sm opacity-80">{p.text}</p>
-            </Link>
-            <AddToCart slug={p.slug} name={`${p.name} blinds`} price={p.price} className="mt-3" />
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-1 md:h-[80svh] md:flex-row">
-        {["Living spaces", "Bedrooms", "Workspaces", "Hospitality"].map(
-          (n, i) => (
-            <Link
-              key={n}
-              href="/shop"
-              className="panel relative min-w-0 text-ivory"
-              data-up
-              style={art(`room-${i + 1}`)}
-            >
-              <span className="absolute bottom-5 left-5 font-display text-3xl drop-shadow-lg">
-                {n}
-              </span>
-            </Link>
-          ),
-        )}
-      </section>
+      <RoomStage />
 
       <section className="gallery wrap overflow-hidden py-16 md:py-32">
         <Split text="Spaces that speak softly." className="h2 mb-10 md:mb-24" />

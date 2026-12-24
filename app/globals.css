@@ -585,3 +585,151 @@ body {
     transition: none;
   }
 }
+
+/* room stage: venetian slats turn to reveal the next room */
+.room-slat {
+  transform-origin: center;
+  backface-visibility: hidden;
+  animation: room-slat 1.15s var(--d) cubic-bezier(0.65, 0, 0.2, 1) backwards;
+}
+@keyframes room-slat {
+  from {
+    opacity: 0;
+    transform: rotateX(-90deg);
+    filter: brightness(1.6);
+  }
+  35% {
+    opacity: 1;
+  }
+}
+/* the whole room eases back as the slats close; ends at scale 1 so the next change is seamless */
+.room-settle {
+  animation: room-settle 2.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+@keyframes room-settle {
+  from {
+    transform: scale(1.06);
+  }
+}
+.room-timer {
+  animation: room-timer linear forwards;
+}
+@keyframes room-timer {
+  from {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-slat,
+  .room-settle,
+  .room-timer {
+    animation: none;
+  }
+}
+
+/* hero copy: letters turn in gold, then settle into forest */
+.hero-ch {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(0.3em) rotateX(-90deg);
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+}
+.hero-on .hero-ch {
+  animation: hero-ch 1s var(--d) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes hero-ch {
+  from {
+    opacity: 0;
+    color: var(--color-accent);
+    transform: translateY(0.3em) rotateX(-90deg);
+  }
+  55% {
+    opacity: 1;
+    color: var(--color-accent);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.hero-rise {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+}
+.hero-on .hero-rise {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.7s var(--d),
+    transform 0.7s var(--d) cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-on .hero-ch {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .hero-on .hero-rise {
+    transition: none;
+  }
+}
+
+/* hero headline: Marcellus, with "Your Way." in Parisienne script */
+.hero-title {
+  font-family: var(--hero), serif;
+}
+/* the script is written in from left to right, so its letters stay joined */
+.hero-script {
+  display: block;
+  width: fit-content;
+  padding-block: 0.08em 0.18em;
+  font-family: var(--script), cursive;
+  color: var(--color-gold);
+  clip-path: inset(-30% 110% -30% -10%);
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.hero-on .hero-script {
+  opacity: 1;
+  clip-path: inset(-30% -10% -30% -10%);
+  transition: clip-path 1.6s 0.4s cubic-bezier(0.45, 0, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-on .hero-script {
+    transition: none;
+  }
+}
+
+/* footer */
+.footer-script {
+  font-family: var(--script), cursive;
+  padding-block: 0.1em 0.15em;
+  line-height: 1;
+}
+@property --slat {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 7px;
+}
+.footer-mark {
+  --slat: 7px;
+  text-align: center;
+  font-size: 16.5vw;
+  line-height: 1;
+  color: transparent;
+  background: repeating-linear-gradient(
+    var(--color-gold) 0 var(--slat),
+    transparent var(--slat) 11px
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition: --slat 0.6s ease;
+}
+.footer-mark:hover {
+  --slat: 11px;
+}
