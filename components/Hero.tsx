@@ -1,318 +1,214 @@
 "use client";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Layers, ShieldCheck, Sun } from "lucide-react";
+import { Instrument_Serif } from "next/font/google";
+import { ArrowRight, Play, Plus } from "lucide-react";
 import gsap from "gsap";
-import { createFrameSequence } from "../lib/frameSequence";
-import { scrollToY } from "../lib/scroll";
-import { products } from "../lib/products";
+import { drawScene, drawPhone, TEXTURES, W, H, PW, PH } from "./heroScene";
 
-const FRAMES = 240; // /public/hero-room/{d,m}/0001..0240.webp
-const SECONDS = 15; // length of the film
-const HOLD = 0.93; // the last frame holds for the final 7% of the scroll
+const serif = Instrument_Serif({ subsets: ["latin"], weight: "400", style: ["normal", "italic"] });
 
-// from: second at which the text appears, show: second to jump to from the rail
-const chapters = [
-  {
-    name: "Light,",
-    line: "Your Way.",
-    text: `A curated range of ${products.length} blind styles that balance privacy, comfort and timeless design.`,
-    from: 0,
-    show: 0,
-  },
-  {
-    name: "Zebra",
-    line: "Stripes you can tune.",
-    text: "Sheer and solid bands slide past each other, from a soft glow to privacy.",
-    slug: "zebra-blinds",
-    from: 3.2,
-    show: 5,
-  },
-  {
-    name: "Roller",
-    line: "Clean, then gone.",
-    text: "One smooth panel that filters the day and disappears when raised.",
-    slug: "roller-blinds",
-    from: 6.3,
-    show: 7.5,
-  },
-  {
-    name: "Wooden",
-    line: "The warmth of timber.",
-    text: "Tilt the slats to let in exactly as much of the day as you want.",
-    slug: "wooden-blinds",
-    from: 8.6,
-    show: 10.2,
-  },
-  {
-    name: "Honeycomb",
-    line: "Sunlight turned amber.",
-    text: "Soft cellular pleats that make a bright window gentle.",
-    slug: "honeycomb-blinds",
-    from: 11.2,
-    show: 12.5,
-  },
-  {
-    name: "Blackout",
-    line: "Night, whenever you like.",
-    text: "A dense fabric for bedrooms and screen rooms.",
-    slug: "blackout-blinds",
-    from: 14,
-    show: 15,
-  },
+const STYLES = [
+  { name: "Roller Blinds", slug: "roller-blinds", text: "Soft daylight with a clean finish.", swatch: "url(/images/tex-ivory.webp) center/220%" },
+  { name: "Zebra Blinds", slug: "zebra-blinds", text: "Light control with modern elegance.", swatch: "repeating-linear-gradient(170deg,transparent 0 8px,rgba(236,205,165,.55) 8px 16px), url(/images/tex-linen.webp) center/220%" },
+  { name: "Wooden Blinds", slug: "wooden-blinds", text: "Warm timber, tilted to your mood.", swatch: "repeating-linear-gradient(180deg,transparent 0 7px,rgba(0,0,0,.55) 7px 9px), url(/images/tex-walnut.webp) center/220%" },
 ];
-
-const features = [
-  [Sun, "Light Control"],
-  [Layers, "Modern Design"],
-  [ShieldCheck, "Long Lasting"],
-] as const;
-
-// small fabric samples for the picker, drawn in CSS
-const swatches = [
-  "repeating-linear-gradient(#e8dccb 0 7px, #7a604a 7px 13px)",
-  "repeating-linear-gradient(90deg, #ffffff14 0 1px, transparent 1px 3px), linear-gradient(135deg, #cbb8a0, #a9957c)",
-  "repeating-linear-gradient(#9a5f34 0 7px, #4a2a16 7px 9px)",
-  "repeating-linear-gradient(170deg, #f1e8d8 0 6px, #cdbfa6 6px 11px)",
-  "repeating-linear-gradient(45deg, #ffffff0d 0 1px, transparent 1px 4px), linear-gradient(135deg, #3a3a3c, #1d1d20)",
-];
-
-// letters turn into place one by one, like slats catching the sun
-function Letters({ text }: { text: string }) {
-  let n = 0;
-  return text.split(" ").map((word, w) => (
-    <span key={w} aria-hidden>
-      {w > 0 && " "}
-      <span className="inline-block whitespace-nowrap">
-        {[...word].map((letter, i) => (
-          <span
-            key={i}
-            className="hero-ch"
-            style={{ "--d": `${n++ * 45}ms` } as CSSProperties}
-          >
-            {letter}
-          </span>
-        ))}
-      </span>
-    </span>
-  ));
-}
 
 export default function Hero() {
   const root = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const bars = useRef<(HTMLSpanElement | null)[]>([]);
-  const [active, setActive] = useState(0);
-  const [ready, setReady] = useState(false);
+  const [style, setStyle] = useState(1);
+  const [card, setCard] = useState(true);
+  const styleRef = useRef(1);
+  styleRef.current = style;
+  // drop: how far each blind is lowered. tune: zebra overlap / slat tilt
+  const s = useRef({ drop: [0.12, 0.12], tune: 0.7 });
+  const demo = useRef<gsap.core.Timeline | null>(null);
 
-  // hold the first headline until the loader hands over
+  const timer = useRef<gsap.core.Tween | null>(null);
+  const HOLD = 4.5; // seconds each blind stays before the next one
+  const TUNE = [0.6, 0.7, 0.45]; // how open each style hangs
+
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const schedule = () => {
+    timer.current?.kill();
+    if (!calm()) timer.current = gsap.delayedCall(HOLD, () => change((styleRef.current + 1) % STYLES.length));
+  };
+
+  // roll the current blind up, swap the material, roll the new one down
+  const change = (next: number) => {
+    timer.current?.kill();
+    demo.current?.kill();
+    const swap = () => {
+      styleRef.current = next;
+      s.current.tune = TUNE[next];
+      setStyle(next);
+    };
+    if (calm()) return swap();
+    const words = root.current!.querySelectorAll("[data-swap]");
+    demo.current = gsap
+      .timeline({ onComplete: schedule })
+      .to(s.current.drop, { 0: 0.03, 1: 0.03, duration: 1.1, stagger: 0.12, ease: "power2.in" })
+      .to(words, { opacity: 0, y: -8, duration: 0.3 }, "-=0.35")
+      .call(swap)
+      .to(words, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, "+=0.1")
+      .to(s.current.drop, { 0: 0.86, 1: 0.86, duration: 1.7, stagger: 0.15, ease: "power3.out" }, "<");
+  };
+
   useEffect(() => {
-    const go = () => setReady(true);
+    const cv = canvas.current!;
+    const g = cv.getContext("2d")!;
+    const load = (src: string) => Object.assign(new Image(), { src });
+    const room = load("/images/hero-scene.webp");
+    const tex = TEXTURES.map(load);
+    const mobile = ["hero-mobile", "cut-sofa", "cut-table"];
+    const phone = matchMedia("(max-width: 767px)");
+    let parts: HTMLImageElement[] = [];
+    const full = Object.assign(document.createElement("canvas"), { width: W, height: H }).getContext("2d")!;
+    const size = () => {
+      cv.width = phone.matches ? PW : W;
+      cv.height = phone.matches ? PH : H;
+      if (phone.matches && !parts.length) parts = mobile.map((n) => load(`/images/${n}.webp`));
+    };
+    size();
+    phone.addEventListener("change", size);
+    const sun = Object.assign(document.createElement("canvas"), { width: 440, height: 248 });
+    let visible = true;
+    const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
+    io.observe(root.current!);
+
+    const ready = (i: HTMLImageElement) => i.complete && i.naturalWidth > 0;
+    const draw = () => {
+      const small = phone.matches;
+      if (!visible || !tex.every(ready) || !(small ? parts.every(ready) : ready(room))) return;
+      const v = s.current, kind = styleRef.current;
+      if (small) drawPhone(g, full, sun, parts, v.drop, v.tune, kind, tex);
+      else drawScene(g, sun, room, v.drop, v.tune, kind, tex);
+    };
+    gsap.ticker.add(draw);
+
+    // one entrance, played once, when the loader hands over. Everything starts hidden
+    // (opacity-0 in the markup), so nothing shows early and then animates again
+    let intro: gsap.core.Timeline | undefined;
+    const go = () => {
+      const q = gsap.utils.selector(root);
+      intro = gsap
+        .timeline({ defaults: { ease: "expo.out", duration: 1.5 } })
+        .fromTo(q("[data-eyebrow]"), { opacity: 0, letterSpacing: "0.6em" }, { opacity: 0.6, letterSpacing: "0.35em" }, 0.1)
+        .set(q("[data-title]"), { opacity: 1 }, 0.2)
+        .fromTo(q("[data-line]"), { yPercent: 115 }, { yPercent: 0, stagger: 0.14 }, 0.2)
+        .fromTo(q("[data-rise]"), { opacity: 0, y: 24 }, { opacity: 1, y: 0, stagger: 0.12, duration: 1.2 }, 0.65)
+        .fromTo(q("[data-late]"), { opacity: 0 }, { opacity: 1, duration: 1, ease: "power2.out" }, 1.6);
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        intro.progress(1);
+        gsap.set(s.current.drop, { 0: 0.86, 1: 0.86 });
+        return;
+      }
+      demo.current = gsap.timeline({ delay: 0.5, onComplete: schedule }).to(s.current.drop, { 0: 0.86, 1: 0.86, duration: 2.6, stagger: 0.18, ease: "power2.inOut" });
+    };
     if (document.documentElement.dataset.loaded === "1") go();
-    else window.addEventListener("loader-done", go, { once: true });
-    return () => window.removeEventListener("loader-done", go);
-  }, []);
-
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 768px)");
-    let seq: ReturnType<typeof createFrameSequence>;
-    let last = -1;
-
-    const update = () => {
-      const r = root.current!.getBoundingClientRect();
-      const p = Math.min(Math.max(-r.top / (r.height - innerHeight), 0), 1);
-      if (p === last) return;
-      last = p;
-      const t = Math.min(p / HOLD, 1) * SECONDS;
-      seq.setFrame((t / SECONDS) * (FRAMES - 1));
-      setActive(chapters.reduce((a, c, i) => (t >= c.from ? i : a), 0));
-      bars.current.forEach((bar, i) => {
-        if (!bar) return;
-        const from = chapters[i + 1].from;
-        const to = chapters[i + 2]?.from ?? SECONDS;
-        bar.style.transform = `scaleX(${Math.min(Math.max((t - from) / (to - from), 0), 1)})`;
-      });
-    };
-    const load = () => {
-      seq?.destroy();
-      const dir = mq.matches ? "d" : "m";
-      seq = createFrameSequence(canvas.current!, {
-        count: FRAMES,
-        url: (i) => `/hero-room/${dir}/${String(i + 1).padStart(4, "0")}.webp`,
-        maxDpr: mq.matches ? 1.5 : 2,
-      });
-      last = -1;
-      update();
-    };
-    const resize = () => {
-      seq.resize();
-      last = -1;
-    };
-
-    load();
-    gsap.ticker.add(update);
-    mq.addEventListener("change", load);
-    addEventListener("resize", resize);
+    else addEventListener("loader-done", go, { once: true });
     return () => {
-      gsap.ticker.remove(update);
-      mq.removeEventListener("change", load);
-      removeEventListener("resize", resize);
-      seq.destroy();
+      removeEventListener("loader-done", go);
+      gsap.ticker.remove(draw);
+      demo.current?.kill();
+      intro?.kill();
+      timer.current?.kill();
+      io.disconnect();
+      phone.removeEventListener("change", size);
     };
   }, []);
 
-  const jump = (second: number) => {
-    const el = root.current!;
-    const top = el.getBoundingClientRect().top + window.scrollY;
-    scrollToY(
-      top + (second / SECONDS) * HOLD * (el.offsetHeight - innerHeight),
-      2,
-    );
+  const play = () => {
+    timer.current?.kill();
+    demo.current?.kill();
+    demo.current = gsap
+      .timeline({ defaults: { duration: 1.6, ease: "power2.inOut" }, onComplete: schedule })
+      .to(s.current.drop, { 0: 0.12, 1: 0.12, stagger: 0.15 })
+      .to(s.current.drop, { 0: 1, 1: 1, stagger: 0.15 })
+      .to(s.current, { tune: 0 })
+      .to(s.current, { tune: 1 })
+      .to(s.current, { tune: 0.7 })
+      .to(s.current.drop, { 0: 0.86, 1: 0.86 });
   };
 
   return (
-    <section
-      ref={root}
-      id="hero"
-      className="relative h-[550svh] bg-cocoa-deep md:h-[650svh]"
-    >
-      <div className="sticky top-0 flex h-svh flex-col overflow-hidden text-beige">
-        <div className="relative h-[46svh] shrink-0 md:absolute md:inset-0 md:h-auto">
-          <div className="absolute inset-0">
-            <picture>
-              <source
-                media="(min-width: 768px)"
-                srcSet="/hero-room/d/0001.webp"
-              />
-              <img
-                src="/hero-room/m/0001.webp"
-                alt="A living room window fitted with a series of different blinds"
-                className="absolute inset-0 h-full w-full object-cover"
-              />
-            </picture>
-            <canvas
-              ref={canvas}
-              aria-hidden
-              className="absolute inset-0 h-full w-full"
-            />
-          </div>
-          <div className="absolute inset-0 bg-gradient-to-t from-cocoa-deep via-transparent to-transparent md:bg-[linear-gradient(90deg,#1f140cf5_0%,#1f140cd9_24%,#1f140c66_40%,transparent_55%)]" />
+    <section ref={root} id="hero" className="relative h-svh min-h-[560px] overflow-hidden bg-cocoa-deep text-[#f6ecdf]">
+      {/* the stage covers the screen like a background image; on narrow screens it centres on the window */}
+      <div
+        className="absolute inset-0 [--w:max(100vw,177.7svh)] md:inset-auto md:left-[calc((100vw_-_var(--w))/2)] md:top-1/2 md:aspect-[1672/941] md:w-[var(--w)] md:-translate-y-1/2"
+      >
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label="Living room with adjustable blinds"
+          className="h-full w-full object-cover"
+        />
+        <div data-late className="opacity-0">
+        <button type="button" aria-label="Show blind details" aria-expanded={card} onClick={() => setCard(!card)} className="absolute left-[69.8%] top-[46%] hidden size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/80 bg-black/20 backdrop-blur md:grid">
+          <span className="absolute inset-0 animate-ping rounded-full border border-white/40 motion-reduce:hidden" />
+          <Plus className={`size-5 transition-transform ${card ? "rotate-45" : ""}`} />
+        </button>
+        {card && (
+          <Link href={`/shop/${STYLES[style].slug}`} className="absolute left-[72.7%] top-[48%] hidden w-[17.3%] items-center gap-3 rounded-xl border border-white/20 bg-[#4a3524]/70 p-3 backdrop-blur-md md:flex">
+            <span data-swap className="aspect-square w-1/4 shrink-0 rounded-lg" style={{ background: STYLES[style].swatch }} />
+            <span data-swap className="min-w-0 flex-1">
+              <b className="block text-sm font-medium">{STYLES[style].name}</b>
+              <span className="block text-xs opacity-60">{STYLES[style].text}</span>
+            </span>
+            <ArrowRight className="size-4 shrink-0" />
+          </Link>
+        )}
         </div>
-
-        <div className="wrap relative grid flex-1 content-center md:h-full md:w-[46vw] md:pb-24 md:pt-24">
-          {chapters.map((c, i) => {
-            const on = ready && i === active;
-            const Title = i === 0 ? "h1" : "h2";
-            return (
-              <div
-                key={c.name}
-                inert={!on}
-                className={`self-center [grid-area:1/1] ${on ? "hero-on" : ""}`}
-              >
-                <p className="hero-rise mb-3 flex items-center gap-4 text-[0.65rem] uppercase tracking-[0.35em] md:mb-6 md:text-xs">
-                  Premium window blinds
-                  <span className="h-px w-16 bg-gold" />
-                </p>
-                <Title
-                  aria-label={i === 0 ? `${c.name} ${c.line}` : c.name}
-                  className="hero-title leading-[0.95] [perspective:800px]"
-                >
-                  <span className="block text-5xl md:text-[min(6.8vw,13svh)]">
-                    <Letters text={c.name} />
-                  </span>
-                  {i === 0 && (
-                    <span
-                      aria-hidden
-                      className="hero-script text-6xl md:text-[min(7.2vw,13.5svh)]"
-                    >
-                      {c.line}
-                    </span>
-                  )}
-                </Title>
-                {i > 0 && (
-                  <p
-                    className="hero-rise mt-2 font-display text-2xl italic text-gold md:text-[min(2.8vw,5.5svh)]"
-                    style={{ "--d": "300ms" } as CSSProperties}
-                  >
-                    {c.line}
-                  </p>
-                )}
-                <p
-                  className="hero-rise mt-3 max-w-sm text-sm opacity-90 md:mt-5 md:text-lg"
-                  style={{ "--d": "450ms" } as CSSProperties}
-                >
-                  {c.text}
-                </p>
-                <div
-                  className="hero-rise mt-4 flex flex-wrap items-center gap-3 md:mt-7 md:gap-5"
-                  style={{ "--d": "600ms" } as CSSProperties}
-                >
-                  <Link
-                    href={c.slug ? `/shop/${c.slug}` : "/shop"}
-                    className="group inline-flex items-center gap-2 rounded-md bg-[#efd7b0] px-5 py-3 text-sm font-semibold text-cocoa-deep transition-colors hover:bg-beige md:px-6"
-                  >
-                    {c.slug ? `Shop ${c.name} Blinds` : "Explore Collections"}
-                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
-                  </Link>
-                  <Link
-                    href="/book-consultation"
-                    className="rounded-md border border-beige/40 px-5 py-3 text-sm transition-colors hover:bg-beige/10 md:px-6"
-                  >
-                    Book a Consultation
-                  </Link>
-                </div>
-              </div>
-            );
-          })}
-          <ul className="mt-8 hidden divide-x divide-beige/20 [@media(min-width:768px)_and_(min-height:700px)]:flex">
-            {features.map(([Icon, label]) => (
-              <li
-                key={label}
-                className="grid justify-items-center gap-2 px-6 text-sm first:pl-0"
-              >
-                <Icon className="size-6 text-gold" strokeWidth={1.3} />
-                {label}
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <nav
-          aria-label="Jump to a blind"
-          className="relative mx-3 mb-3 grid grid-cols-5 gap-1 rounded-2xl border border-gold/35 bg-cocoa-deep/55 p-2 backdrop-blur-md md:absolute md:inset-x-0 md:bottom-5 md:mx-auto md:mb-0 md:w-[min(92vw,58rem)] md:p-4"
-        >
-          {chapters.slice(1).map((c, i) => {
-            const on = active === i + 1;
-            return (
-              <button
-                key={c.name}
-                type="button"
-                onClick={() => jump(c.show)}
-                aria-current={on ? "step" : undefined}
-                className="group flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-xl p-1 md:flex-row md:gap-3"
-              >
-                <span
-                  className={`size-9 shrink-0 rounded-lg border-2 transition duration-300 group-hover:-translate-y-0.5 md:h-11 md:w-14 ${on ? "border-[#ffe2b4] shadow-[0_0_16px_#f1bd7899]" : "border-transparent"}`}
-                  style={{ backgroundImage: swatches[i] }}
-                />
-                <span className="w-full min-w-0 text-center md:text-left">
-                  <span className="block truncate text-[0.6rem] md:text-sm">
-                    {c.name}
-                  </span>
-                  <span className="mt-1 hidden h-px bg-beige/20 md:block">
-                    <span
-                      ref={(el) => {
-                        bars.current[i] = el;
-                      }}
-                      className="block h-full origin-left scale-x-0 bg-gold"
-                    />
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </nav>
       </div>
+
+      <div className="pointer-events-none absolute left-[10vw] right-[10vw] top-[max(6rem,19svh)] md:left-[22vw] md:right-auto md:top-[24svh]">
+        <p data-eyebrow className="text-[0.7rem] uppercase tracking-[0.35em] opacity-0">Premium window blinds</p>
+        <h1 data-title className={`${serif.className} mt-4 text-[min(21vw,10.5svh)] leading-[0.95] opacity-0 md:text-[min(6.6vw,11.7svh)]`}>
+          <span className="block overflow-hidden pb-[0.12em]">
+            <span data-line className="block">
+              Light, <span aria-hidden className="inline-block h-px w-[0.6em] bg-current align-middle opacity-40" />
+            </span>
+          </span>
+          <span className="-mt-[0.12em] block overflow-hidden pb-[0.18em]">
+            <span data-line className="block">
+              Your <em>Way</em>
+            </span>
+          </span>
+        </h1>
+        <div data-rise className="opacity-0">
+          <p className="mt-3 max-w-[18rem] opacity-70">Elegant, functional, and made for modern spaces.</p>
+        </div>
+        <div data-rise className="opacity-0">
+        <button type="button" onClick={play} className="group pointer-events-auto mt-6 flex items-center gap-5 text-sm">
+          <span className="grid size-16 place-items-center rounded-full border border-white/40 transition group-hover:scale-110 group-hover:bg-white/10">
+            <Play className="size-5" />
+          </span>
+          See It in Motion
+        </button>
+        </div>
+        <div data-rise className="opacity-0">
+        <Link href={`/shop/${STYLES[style].slug}`} className="pointer-events-auto mt-6 flex items-center gap-4 rounded-2xl border border-[#e8c9a0]/40 bg-[#3a2517]/60 p-4 backdrop-blur-md md:hidden">
+          <span data-swap className="size-16 shrink-0 rounded-lg" style={{ background: STYLES[style].swatch }} />
+          <span data-swap className="min-w-0 flex-1">
+            <b className="block text-base font-medium">{STYLES[style].name}</b>
+            <span className="block text-sm opacity-60">{STYLES[style].text}</span>
+          </span>
+          <ArrowRight className="size-5 shrink-0" />
+        </Link>
+        </div>
+      </div>
+
+      <div data-late className="opacity-0">
+      <div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 border-white/20 md:bottom-auto md:translate-x-0 md:left-[5vw] md:top-[40svh] md:flex-col md:border-l">
+        {STYLES.map((x, i) => (
+          <button key={x.slug} type="button" aria-label={x.name} aria-pressed={style === i} onClick={() => i !== style && change(i)} className={`border-b-2 px-7 py-3 text-sm md:-ml-px md:border-b-0 md:border-l-2 md:py-4 md:pl-5 md:pr-0 ${style === i ? "border-white" : "border-white/20 opacity-60 md:border-transparent"}`}>
+            0{i + 1}
+          </button>
+        ))}
+      </div>
+      </div>
+
     </section>
   );
 }

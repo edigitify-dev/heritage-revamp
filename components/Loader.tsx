@@ -7,18 +7,20 @@ import type { Progress } from "./LoaderScene";
 const LoaderScene = dynamic(() => import("./LoaderScene"), { ssr: false });
 
 /**
- * Sequence: blinds blur-fade in (only once the 3D scene has really rendered)
- * -> rope pulls itself -> slats tilt open -> blind lifts off the top -> hero starts.
+ * Sequence: closed blinds blur-fade in and WAIT. The visitor clicks / taps, or pulls
+ * the cord down -> slats tilt open -> blind lifts off the top -> hero starts.
  */
 export default function Loader() {
   const pathname = usePathname();
   const [done, setDone] = useState(false);
   const tlRef = useRef<gsap.core.Timeline | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const skipRef = useRef<() => void>(() => {});
   const prog = useRef<Progress>({ open: 0, lift: 0, pull: 0 });
   const cover = useRef<HTMLDivElement>(null),
     wrap = useRef<HTMLDivElement>(null);
+  const openRef = useRef<() => void>(() => {});
+  const drag = useRef<{ y: number; moved: number } | null>(null);
+  const [opening, setOpening] = useState(false);
   const sceneReady = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -43,85 +45,69 @@ export default function Loader() {
       setDone(true);
       return;
     }
-    try {
-      sessionStorage.setItem("hws-intro", "1");
-    } catch {}
+    const remember = () => {
+      try {
+        sessionStorage.setItem("hws-intro", "1");
+      } catch {}
+    };
     html.style.overflow = "hidden";
     window.scrollTo(0, 0);
     let tl: gsap.core.Timeline | undefined,
       dead = false;
 
-    // "Skip intro": no speed-up. The loader blur-fades away and the hero blur-fades in.
-    skipRef.current = () => {
-      if (dead) return;
-      dead = true;
-      tl?.kill();
-      html.dataset.skipped = "1";
-      finish(); // lets the hero (and smooth scroll) start straight away
-      gsap.to(box.current, {
-        opacity: 0,
-        filter: "blur(18px)",
-        duration: 0.9,
-        ease: "power2.out",
-        onComplete: () => {
-          html.style.overflow = "";
-          setDone(true);
-        },
-      });
-    };
-
     const ready = new Promise<void>((r) => {
       sceneReady.current = r;
     });
     const timeout = new Promise<void>((r) => setTimeout(r, 7000)); // never hang the page
+    // fade the closed blinds in, then wait for the visitor
+    let opened = false;
     Promise.all([document.fonts.ready, Promise.race([ready, timeout])]).then(
       () => {
-        if (dead) return;
-        tl = gsap.timeline({
-          delay: 0.25,
+        if (dead || opened) return;
+        tl = gsap
+          .timeline()
+          .to(wrap.current, {
+            opacity: 1,
+            filter: "blur(0px)",
+            scale: 1,
+            duration: 1.4,
+            ease: "power2.out",
+          })
+          .set(cover.current, { opacity: 0 })
+          .set(wrap.current, { clearProps: "filter" });
+      },
+    );
+
+    openRef.current = () => {
+      if (dead || opened) return;
+      opened = true;
+      remember();
+      setOpening(true);
+      tl?.kill();
+      gsap.set(wrap.current, { opacity: 1, scale: 1, clearProps: "filter" });
+      gsap.set(cover.current, { opacity: 0 });
+      tl = gsap
+        .timeline({
           onComplete: () => {
             html.style.overflow = "";
             setDone(true);
           },
-        });
-        tl.to(
-          wrap.current,
-          {
-            opacity: 1,
-            filter: "blur(0px)",
-            scale: 1,
-            duration: 2,
-            ease: "power2.out",
-          },
-          0,
+        })
+        .to(prog.current, { pull: 1, duration: 0.35, ease: "power2.out" }, 0)
+        .to(
+          prog.current,
+          { open: 1, duration: 1.6, ease: "power2.inOut" },
+          0.25,
         )
-          .set(cover.current, { opacity: 0 }, 2)
-          .set(wrap.current, { clearProps: "filter" }, 2.05)
-          // automatic rope pull; slats start opening as the knob reaches its lowest point
-          .to(
-            prog.current,
-            { pull: 1, duration: 0.9, ease: "power2.inOut" },
-            1.9,
-          )
-          .to(
-            prog.current,
-            { open: 1, duration: 1.9, ease: "power2.inOut" },
-            2.65,
-          )
-          .to(
-            prog.current,
-            { pull: 0, duration: 1, ease: "elastic.out(1, 0.45)" },
-            2.85,
-          )
-          .to(
-            prog.current,
-            { lift: 1, duration: 1.8, ease: "power3.inOut" },
-            3.9,
-          )
-          .call(finish, [], 5.1);
-        tlRef.current = tl;
-      },
-    );
+        .to(
+          prog.current,
+          { pull: 0, duration: 1, ease: "elastic.out(1, 0.45)" },
+          0.4,
+        )
+        .to(prog.current, { lift: 1, duration: 1.8, ease: "power3.inOut" }, 1.4)
+        .call(finish, [], 2.6);
+      tlRef.current = tl;
+    };
     return () => {
       dead = true;
       tl?.kill();
@@ -131,7 +117,43 @@ export default function Loader() {
 
   if (done) return null;
   return (
-    <div ref={box} className="fixed inset-0 z-[100]">
+    <div
+      ref={box}
+      className="fixed inset-0 z-[100] cursor-pointer touch-none select-none"
+      onPointerDown={(e) => {
+        if (opening) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { y: e.clientY, moved: 0 };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || opening) return;
+        const dy = e.clientY - d.y;
+        d.moved = Math.max(d.moved, Math.abs(dy));
+        // the pull follows the finger / mouse
+        prog.current.pull = Math.min(
+          1,
+          Math.max(0, dy / (window.innerHeight * 0.2)),
+        );
+      }}
+      onPointerUp={() => {
+        const d = drag.current;
+        drag.current = null;
+        if (!d) return;
+        // a tap, or a long enough pull, opens; a short pull springs back
+        if (d.moved < 8 || prog.current.pull > 0.4) openRef.current();
+        else
+          gsap.to(prog.current, {
+            pull: 0,
+            duration: 0.8,
+            ease: "elastic.out(1, 0.45)",
+          });
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+        prog.current.pull = 0;
+      }}
+    >
       <div aria-hidden="true" className="absolute inset-0">
         <div ref={cover} className="absolute inset-0 bg-beige" />
         <div
@@ -142,13 +164,16 @@ export default function Loader() {
           <LoaderScene prog={prog} onReady={() => sceneReady.current()} />
         </div>
       </div>
-      <button
-        type="button"
-        onClick={() => skipRef.current()}
-        className="animate-fade-late absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full bg-ivory/70 px-5 py-2 text-[11px] uppercase tracking-[0.22em] text-charcoal/80 backdrop-blur transition-colors hover:bg-ivory"
-      >
-        Skip intro
-      </button>
+      {!opening && (
+        <button
+          type="button"
+          // mouse and touch are handled above; this covers the keyboard
+          onClick={(e) => e.detail === 0 && openRef.current()}
+          className="animate-fade-late absolute bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#c4a15a] bg-charcoal/80 px-4 py-2 text-xs tracking-wide text-ivory backdrop-blur"
+        >
+          Pull the cord or tap to open
+        </button>
+      )}
     </div>
   );
 }

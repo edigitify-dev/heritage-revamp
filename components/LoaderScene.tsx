@@ -1,6 +1,6 @@
 "use client";
 
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useLoader, useThree } from "@react-three/fiber";
 import {
   useEffect,
   useMemo,
@@ -23,6 +23,76 @@ const smooth = (x: number) => {
 };
 
 const TEXTURE_WORLD_SIZE = 2;
+
+// change to "silk" for champagne silk slats instead of walnut wood
+const FINISH: "walnut" | "silk" = "walnut";
+const LOOK = {
+  walnut: {
+    base: "#5a3b27",
+    dark: "#2a1a10",
+    light: "#8a6140",
+    rough: 0.68,
+    coat: 0.06,
+  },
+  silk: {
+    base: "#d9c7a6",
+    dark: "#b39c76",
+    light: "#f6ecd6",
+    rough: 0.55,
+    coat: 0.15,
+  },
+}[FINISH];
+const BRASS = "#c4a15a";
+
+// Textures are drawn in code: sharp on every screen, no image to download.
+function paint(
+  base: string,
+  draw: (g: CanvasRenderingContext2D, r: () => number) => void,
+) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 1024;
+  const g = c.getContext("2d")!;
+  let seed = 7;
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = base;
+  g.fillRect(0, 0, 1024, 1024);
+  draw(g, r);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+// long flowing grain (wood) or fine slubbed threads (silk)
+const slatTexture = () =>
+  paint(LOOK.base, (g, r) => {
+    for (let i = 0; i < 900; i++) {
+      const y = r() * 1024,
+        amp = FINISH === "walnut" ? 2 + r() * 9 : 0.5;
+      const phase = r() * 6.28,
+        turns = 1 + Math.floor(r() * 3);
+      g.strokeStyle = r() > 0.4 ? LOOK.dark : LOOK.light;
+      g.globalAlpha = 0.08 + r() * 0.3;
+      g.lineWidth = 0.6 + r() * r() * 5;
+      g.beginPath();
+      for (let x = 0; x <= 1024; x += 16)
+        g.lineTo(x, y + Math.sin((x / 1024) * 6.283 * turns + phase) * amp);
+      g.stroke();
+    }
+  });
+
+// turned brass pull
+const PULL_PROFILE = [
+  [0, 0.06],
+  [0.045, 0.05],
+  [0.055, -0.02],
+  [0.035, -0.07],
+  [0.075, -0.13],
+  [0.13, -0.42],
+  [0.14, -0.5],
+  [0.09, -0.54],
+  [0, -0.55],
+].map(([x, y]) => new THREE.Vector2(x, y));
 
 // Curved venetian blind slat with fabric UVs
 // and soft vertex-color shading.
@@ -117,55 +187,6 @@ function Blinds({
   const frames = useRef(0);
 
   const { viewport, size, gl } = useThree();
-
-  const [fabric, setFabric] = useState<THREE.Texture | null>(null);
-
-  const texTried = useRef(false);
-
-  // Load blind fabric texture.
-  useEffect(() => {
-    let alive = true;
-
-    const loader = new THREE.TextureLoader();
-
-    loader.load(
-      "/textures/blind-fabric.webp",
-
-      (texture) => {
-        if (!alive) {
-          texture.dispose();
-          return;
-        }
-
-        texture.colorSpace = THREE.SRGBColorSpace;
-
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-
-        texture.anisotropy = gl.capabilities.getMaxAnisotropy();
-
-        texture.needsUpdate = true;
-
-        setFabric(texture);
-        texTried.current = true;
-      },
-
-      undefined,
-
-      () => {
-        if (!alive) return;
-
-        console.warn("Blind fabric texture not found. Using plain fabric.");
-
-        texTried.current = true;
-      },
-    );
-
-    return () => {
-      alive = false;
-    };
-  }, [gl]);
-
   const vw = viewport.width;
   const vh = viewport.height;
 
@@ -182,7 +203,7 @@ function Blinds({
   const gap = s * 0.14;
 
   const geo = useMemo(
-    () => slatGeometry(W, chord, s * 0.05, s * 0.5),
+    () => slatGeometry(W, chord, s * 0.08, s * 0.14),
     [W, chord, s],
   );
 
@@ -191,6 +212,29 @@ function Blinds({
       geo.dispose();
     };
   }, [geo]);
+
+  // each slat gets its own slice of grain so no two look the same
+  const photo = useLoader(THREE.TextureLoader, "/images/tex-walnut.webp");
+  const tex = useMemo(() => {
+    const wood = FINISH === "walnut" ? photo.clone() : slatTexture();
+    wood.colorSpace = THREE.SRGBColorSpace;
+    wood.wrapS = wood.wrapT = THREE.RepeatWrapping;
+    wood.needsUpdate = true;
+    wood.anisotropy = gl.capabilities.getMaxAnisotropy();
+    const slat = Array.from({ length: n }, (_, i) => {
+      const t = wood.clone();
+      t.offset.set((i * 0.37) % 1, (i * 0.61) % 1);
+      return t;
+    });
+    return { wood, slat };
+  }, [gl, n, photo]);
+
+  useEffect(
+    () => () => [tex.wood, ...tex.slat].forEach((t) => t.dispose()),
+    [tex],
+  );
+
+  const valance = useRef<THREE.Group>(null);
 
   const slats = useRef<(THREE.Mesh | null)[]>([]);
 
@@ -223,7 +267,7 @@ function Blinds({
   const L = Math.max(vw, vh) * 0.8;
 
   useFrame((state) => {
-    if (texTried.current && frames.current < 4 && ++frames.current === 4) {
+    if (frames.current < 4 && ++frames.current === 4) {
       onReady();
     }
 
@@ -257,6 +301,10 @@ function Blinds({
         Math.sin(t * 0.7 + i * 0.3) * 0.006 * (1 - a);
 
       m.rotation.z = Math.sin(t * 0.45 + i * 0.22) * 0.0012 * (1 - lift);
+    }
+
+    if (valance.current) {
+      valance.current.position.y = smooth((lift - 0.6) / 0.4) * s * 1.5;
     }
 
     // Move bottom rail.
@@ -310,7 +358,7 @@ function Blinds({
         Empty areas remain fully transparent.
       */}
 
-      {/* Fabric blind slats */}
+      {/* Slats */}
       {Array.from({ length: n }, (_, i) => (
         <mesh
           key={i}
@@ -318,86 +366,98 @@ function Blinds({
             slats.current[i] = el;
           }}
           geometry={geo}
+          castShadow
           receiveShadow
         >
-          <meshStandardMaterial
-            key={fabric ? "tex" : "plain"}
-            map={fabric ?? undefined}
-            bumpMap={fabric ?? undefined}
-            bumpScale={0.8}
+          <meshPhysicalMaterial
+            map={tex.slat[i]}
+            bumpMap={tex.slat[i]}
+            bumpScale={0.35}
             vertexColors
-            color="#FFF8EC"
-            roughness={0.85}
-            metalness={0}
+            roughness={LOOK.rough}
+            clearcoat={LOOK.coat}
+            clearcoatRoughness={0.6}
+            envMapIntensity={0.18}
             side={THREE.DoubleSide}
           />
         </mesh>
       ))}
 
-      {/* Vertical support cords */}
+      {/* Slim ladder cords, toned to the slats */}
       {[-0.3, 0.3].map((x, i) => (
         <mesh
           key={x}
           ref={(el) => {
             cords.current[i] = el;
           }}
-          position={[W * x, 0, chord * 0.32]}
+          position={[W * x, 0, chord * 0.52]}
           castShadow
         >
-          <boxGeometry args={[s * 0.03, 1, s * 0.02]} />
-
-          <meshStandardMaterial color="#3A372F" roughness={0.9} />
+          <boxGeometry args={[s * 0.028, 1, 0.02]} />
+          <meshStandardMaterial color={LOOK.dark} roughness={0.9} />
         </mesh>
       ))}
 
-      {/* Bottom rail */}
-      <mesh ref={rail} castShadow>
-        <boxGeometry args={[W, s * 0.34, chord * 0.55]} />
-
-        <meshStandardMaterial
-          color="#9A8264"
-          roughness={0.45}
-          metalness={0.25}
+      {/* Bottom rail with brass inlay */}
+      <mesh ref={rail} castShadow receiveShadow>
+        <boxGeometry args={[W, s * 0.34, chord * 0.75]} />
+        <meshPhysicalMaterial
+          map={tex.wood}
+          roughness={LOOK.rough}
+          clearcoat={LOOK.coat}
+          envMapIntensity={0.18}
         />
+        <mesh position={[0, 0, chord * 0.38]}>
+          <boxGeometry args={[W, s * 0.04, 0.02]} />
+          <meshStandardMaterial color={BRASS} metalness={1} roughness={0.25} />
+        </mesh>
       </mesh>
 
-      {/* Pull rope */}
+      {/* Top valance */}
+      <group ref={valance}>
+        <group
+          position={[0, (vh * (10 - chord * 0.6)) / 20 - s * 0.2, chord * 0.6]}
+        >
+          <mesh castShadow>
+            <boxGeometry args={[W, s * 0.4, 0.12]} />
+            <meshPhysicalMaterial
+              map={tex.wood}
+              roughness={LOOK.rough}
+              clearcoat={LOOK.coat}
+              envMapIntensity={0.18}
+            />
+          </mesh>
+          <mesh position={[0, -s * 0.2, 0.065]}>
+            <boxGeometry args={[W, s * 0.035, 0.02]} />
+            <meshStandardMaterial
+              color={BRASS}
+              metalness={1}
+              roughness={0.25}
+            />
+          </mesh>
+        </group>
+      </group>
+
+      {/* Pull cord */}
       <mesh ref={rope} castShadow>
         <cylinderGeometry
-          args={[small ? 0.014 : 0.04, small ? 0.014 : 0.04, 1, 12]}
+          args={[small ? 0.012 : 0.028, small ? 0.012 : 0.028, 1, 12]}
         />
-
-        <meshStandardMaterial color="#4A3E2E" roughness={0.8} />
+        <meshStandardMaterial color={BRASS} metalness={0.6} roughness={0.45} />
       </mesh>
 
-      {/* Pull knob */}
-      <group ref={knob} scale={small ? 0.45 : 1}>
-        <mesh position={[0, -0.04, 0]} castShadow>
-          <cylinderGeometry args={[0.055, 0.085, 0.2, 20]} />
-
-          <meshStandardMaterial
-            color="#6B573E"
-            roughness={0.45}
-            metalness={0.4}
-          />
-        </mesh>
-
-        <mesh position={[0, -0.34, 0]} scale={[1, 1.45, 1]} castShadow>
-          <sphereGeometry args={[0.15, 32, 32]} />
-
-          <meshPhysicalMaterial
-            color="#9A8264"
-            roughness={0.3}
-            metalness={0.55}
-            clearcoat={0.7}
-          />
+      {/* Brass pull */}
+      <group ref={knob} scale={small ? 0.6 : 1.15}>
+        <mesh castShadow>
+          <latheGeometry args={[PULL_PROFILE, 40]} />
+          <meshStandardMaterial color={BRASS} metalness={1} roughness={0.22} />
         </mesh>
       </group>
 
       {/* Main lighting */}
       <directionalLight
         position={[-3, 6, 6.5]}
-        intensity={2.6}
+        intensity={2.1}
         color="#FFF0D8"
         castShadow
         shadow-mapSize-width={2048}
@@ -414,9 +474,13 @@ function Blinds({
       />
 
       {/* Secondary lighting */}
-      <directionalLight position={[5, -3, 4]} intensity={0.5} color="#DCE6F2" />
+      <directionalLight
+        position={[5, -3, 4]}
+        intensity={0.25}
+        color="#FFE9CF"
+      />
 
-      <ambientLight intensity={0.28} />
+      <ambientLight intensity={0.55} color="#FFF1E0" />
     </>
   );
 }
@@ -431,6 +495,8 @@ export default function LoaderScene({
   return (
     <Canvas
       shadows
+      // no filmic tone mapping: it greys out the brown of the wood
+      flat
       dpr={[1, 2]}
       camera={{
         position: [0, 0, 10],

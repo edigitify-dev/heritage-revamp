@@ -1,4 +1,4 @@
-// File: D:\Edigitify\main-proj\heritage-revamp\app\layout.tsx
+// File: C:\heritage\app\layout.tsx
 import * as entry from '../../../app/layout.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 
